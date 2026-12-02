@@ -130,7 +130,7 @@ TEMP_DIR = Path.home() / "Downloads" / "mpcix_egresos_temp"
 
 PERU = timezone(timedelta(hours=-5))
 EN_ACTIONS = os.environ.get("GITHUB_ACTIONS") == "true"   # True dentro de GitHub Actions
-ANIO = datetime.now(PERU).year
+ANIO = 2026   # FIJO a proposito: se cambia a mano en enero, junto con el dashboard
 COMMIT_MSG_BASE = "data: actualizacion diaria XLS egresos Chiclayo"  # Sin tildes — evita encoding corrupto en Windows
 
 URL_BASE = "https://apps5.mineco.gob.pe/transparencia/Navegador/default.aspx"
@@ -203,6 +203,15 @@ TIPO_ESPERADO = {
 def log(msg, tipo="INFO"):
     hora = datetime.now(PERU).strftime("%H:%M:%S")
     print(f"[{hora}] [{tipo}]  {msg}")
+
+
+def avisar_si_anio_desfasado():
+    """El año de consulta es FIJO a proposito (el cambio de año del dashboard se hace a mano).
+    Si el calendario ya paso a otro año, lo deja escrito en el log de cada corrida."""
+    hoy = datetime.now(PERU).year
+    if int(ANIO) != hoy:
+        print(f"[AVISO] El script consulta el año {ANIO} pero ya estamos en {hoy}. "
+              f"Cuando el dashboard este listo para {hoy}, cambia ANIO en este script.")
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -823,6 +832,7 @@ def main():
     print()
 
     verificar_repo()
+    avisar_si_anio_desfasado()
 
     if solo_push:
         log("Modo --push: solo haciendo commit+push de xls/ existente")
