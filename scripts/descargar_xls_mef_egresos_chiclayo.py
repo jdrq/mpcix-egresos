@@ -155,6 +155,8 @@ PAUSA_ENTRE_ARCHIVOS   = 2      # segundos de respiro entre una descarga y la si
 NETWORKIDLE_TIMEOUT_MS = 15000  # 5000 → 15000 — el servidor del MEF puede tardar en el postback AJAX
 REINTENTOS_ARCHIVO     = 2      # si un archivo no pasa la validación de CONTENIDO, se repite
                                  # el flujo completo (con recarga de página) hasta esta cantidad de veces
+RONDAS_DESCARGA        = 3      # vueltas completas sobre los archivos que aun faltan (navegador nuevo en cada una)
+PAUSA_ENTRE_RONDAS     = 60     # segundos de espera entre rondas
 SLOW_MO_MS             = 200    # portado de descargar_xls_mef_ingresos_chiclayo.py — pausa de 200ms
                                  # ANTES de cada acción de Playwright. Es la diferencia principal entre
                                  # el script de ingresos (estable) y este (con incidentes intermitentes).
@@ -729,7 +731,7 @@ def intentar_descarga_archivo(page, archivo, hashes_vistos):
     return None, f"agotados {REINTENTOS_ARCHIVO} intentos"
 
 
-def descargar_archivos(headless=True):
+def descargar_archivos(headless=True, archivos=None, hashes_vistos=None):
     """
     Descarga los 6 archivos XLS, validando el CONTENIDO de cada uno
     (no solo su existencia), verificando que ninguno salga DUPLICADO
@@ -742,8 +744,10 @@ def descargar_archivos(headless=True):
 
     Retorna lista de tuplas (nombre_archivo, ruta_temporal).
     """
+    archivos = ARCHIVOS if archivos is None else archivos
     descargados = []
-    hashes_vistos = {}  # compartido entre TODOS los archivos del lote
+    if hashes_vistos is None:
+        hashes_vistos = {}  # compartido entre TODOS los archivos del lote
 
     with sync_playwright() as p:
         log("Iniciando navegador Chromium...")
@@ -754,8 +758,8 @@ def descargar_archivos(headless=True):
         page = context.new_page()
         page.set_default_timeout(120_000)
 
-        for i, archivo in enumerate(ARCHIVOS, 1):
-            log(f"[{i}/{len(ARCHIVOS)}] Procesando {archivo['nombre']}")
+        for i, archivo in enumerate(archivos, 1):
+            log(f"[{i}/{len(archivos)}] Procesando {archivo['nombre']}")
             ruta_temp, resultado = intentar_descarga_archivo(page, archivo, hashes_vistos)
 
             if ruta_temp is None:
@@ -848,7 +852,22 @@ def main():
         f"slow_mo={SLOW_MO_MS}ms | pausa entre archivos={PAUSA_ENTRE_ARCHIVOS}s")
     print()
 
-    descargados = descargar_archivos(headless=headless)
+    # Rondas: si faltan archivos tras los reintentos por archivo, se repite SOLO lo que falta con un
+    # navegador NUEVO (sesion limpia del portal) despues de una pausa. Es lo que rescata los dias en
+    # que el MEF responde mal a primera hora.
+    descargados = []
+    hashes_vistos = {}
+    pendientes = list(ARCHIVOS)
+    for ronda in range(1, RONDAS_DESCARGA + 1):
+        if ronda > 1:
+            log(f"RONDA {ronda}/{RONDAS_DESCARGA}: reintento de {[a['nombre'] for a in pendientes]} "
+                f"con navegador NUEVO tras {PAUSA_ENTRE_RONDAS}s de espera", "WARN")
+            time.sleep(PAUSA_ENTRE_RONDAS)
+        descargados += descargar_archivos(headless=headless, archivos=pendientes, hashes_vistos=hashes_vistos)
+        hechos = {d[0] for d in descargados}
+        pendientes = [a for a in ARCHIVOS if a["nombre"] not in hechos]
+        if not pendientes:
+            break
 
     print()
 
