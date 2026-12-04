@@ -515,10 +515,41 @@ def descargar_dimension(page, nombre_archivo, dimension_btn):
 
     f = fl(page)
     log(f"  Pivotando a '{dimension_btn}'")
-    clic_con_reintento(f, page, rol="button", nombre=dimension_btn)
+    con_espera_postback(page, lambda: clic_con_reintento(f, page, rol="button", nombre=dimension_btn))
     time.sleep(1.5)
 
     return exportar_con_reintento(f, page, nombre_archivo)
+
+
+# --------------------------------------------------------------------
+# ESPERA DEL POSTBACK TRAS EL CLIC (v4 - 04-dic-2026)
+# El portal del MEF a veces tarda 5-8 s (o mas) en responder al clic de un pivote. Con una espera
+# fija (networkidle 5 s + 1.5 s) el script exportaba la tabla ANTERIOR: el sintoma era un archivo
+# 'proyecto' identico a 'ranking'. Ahora se espera la RESPUESTA REAL del servidor (el POST del
+# postback), tarde lo que tarde (hasta `timeout_ms`), y despues un margen para que se repinte.
+# Es una espera "blanda": si no llega ninguna respuesta no falla por si sola; la validacion del
+# CONTENIDO del archivo sigue siendo la red de seguridad.
+# --------------------------------------------------------------------
+def con_espera_postback(page, accion, host="mineco.gob.pe", timeout_ms=20000):
+    t0 = time.time()
+    try:
+        with page.expect_response(
+                lambda r: r.request.method == "POST" and host in r.url, timeout=timeout_ms):
+            accion()
+    except Exception as e:
+        if "Timeout" not in e.__class__.__name__:
+            raise                       # un fallo real del clic NO se esconde
+        print(f"  [AVISO] el portal no respondio al clic en {timeout_ms // 1000}s; "
+              f"se continua igual (la validacion del archivo decidira)")
+        return False
+    espera = time.time() - t0
+    try:
+        page.wait_for_load_state("networkidle", timeout=15000)
+    except Exception:
+        pass
+    time.sleep(2)                       # margen de repintado de la tabla
+    print(f"  -> el portal respondio a los {espera:.1f}s")
+    return True
 
 
 def descargar_ranking(page):
@@ -535,7 +566,7 @@ def descargar_ranking(page):
 
     f = fl(page)
     log("  Botón 'Municipalidad' (sin seleccionar fila — agrupa todo el departamento)")
-    clic_con_reintento(f, page, rol="button", nombre="Municipalidad")
+    con_espera_postback(page, lambda: clic_con_reintento(f, page, rol="button", nombre="Municipalidad"))
     time.sleep(1.5)
 
     return exportar_con_reintento(f, page, "ranking.xls")
